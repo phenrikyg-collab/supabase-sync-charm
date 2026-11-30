@@ -1,9 +1,5 @@
-/**
- * Chave pública (site key) do Cloudflare Turnstile usada nas telas de entrada.
- * TODO: trocar pela chave real do painel. O valor abaixo é a chave de teste da
- * Cloudflare, que sempre aprova e não é aceita por um backend com captcha ativo.
- */
-export const TURNSTILE_SITE_KEY = "1x00000000000000000000AA";
+/** Chave pública (site key) do Cloudflare Turnstile usada nas telas de entrada. */
+export const TURNSTILE_SITE_KEY = "0x4AAAAAAGZsgDuICWsGmW77";
 
 /** Endereço fixo da tela de nova senha enviado no e-mail de recuperação. */
 export const URL_RESET_SENHA = "https://gestao.usemarianacardoso.com.br/reset-password";
