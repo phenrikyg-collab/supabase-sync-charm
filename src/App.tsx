@@ -53,6 +53,7 @@ import Metas from "./pages/Metas";
 import PagamentoOficinas from "./pages/PagamentoOficinas";
 import AdminUsuarios from "./pages/AdminUsuarios";
 import Login from "./pages/Login";
+import ResetPassword from "./pages/ResetPassword";
 import Home from "./pages/Home";
 import NotFound from "./pages/NotFound";
 import Ciencia from "./pages/Ciencia";
@@ -274,6 +275,7 @@ const AppRoutes = () => {
       <Route path="/oc/:id" element={<ProtectedRoute><DetalheOrdemRoute tipo="oc" /></ProtectedRoute>} />
       <Route path="/op/:id" element={<ProtectedRoute><DetalheOrdemRoute tipo="op" /></ProtectedRoute>} />
       <Route path="/login" element={user ? <HomeRedirect /> : <Login />} />
+      <Route path="/reset-password" element={<ResetPassword />} />
       <Route path="/tv-interna" element={<ProtectedRoute><TVInterna /></ProtectedRoute>} />
       <Route path="/portal-oficina" element={<PortalOficina />} />
       <Route path="/portal-cortador" element={<PortalCortador />} />

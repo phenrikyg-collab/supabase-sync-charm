@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { LogOut, Lock } from "lucide-react";
 import { useRhAuth } from "./useRhAuth";
+import { useCaptcha } from "@/components/auth/CaptchaTurnstile";
 
 /** Protege a aba Funcionários com login Supabase (e-mail/senha). Sem cadastro. */
 export function RhAuthGate({ children }: { children: React.ReactNode }) {
@@ -15,13 +16,16 @@ export function RhAuthGate({ children }: { children: React.ReactNode }) {
   const [senha, setSenha] = useState("");
   const [erro, setErro] = useState<string | null>(null);
   const [entrando, setEntrando] = useState(false);
+  const { captchaToken, resetar, widget } = useCaptcha();
 
   const entrar = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!captchaToken) return;
     setEntrando(true);
     setErro(null);
-    const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password: senha });
+    const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password: senha, options: { captchaToken } });
     setEntrando(false);
+    resetar();
     if (error) setErro("E-mail ou senha inválidos.");
   };
 
@@ -49,7 +53,8 @@ export function RhAuthGate({ children }: { children: React.ReactNode }) {
               <Input type="password" value={senha} onChange={(e) => setSenha(e.target.value)} autoComplete="current-password" />
             </div>
             {erro && <p className="text-xs text-destructive">{erro}</p>}
-            <Button type="submit" className="w-full" disabled={!email || !senha || entrando}>
+            {widget}
+            <Button type="submit" className="w-full" disabled={!email || !senha || entrando || !captchaToken}>
               {entrando ? "Entrando..." : "Entrar"}
             </Button>
           </form>

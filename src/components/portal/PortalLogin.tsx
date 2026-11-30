@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { LogIn, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { useCaptcha } from "@/components/auth/CaptchaTurnstile";
 
 /** E-mail interno (invisível) usado no login por celular: só dígitos, prefixo 55 quando tem DDD sem país. */
 export function emailSinteticoCelular(celular: string, dominio: "oficina" | "cortador" | "revisora") {
@@ -19,13 +20,16 @@ export function PortalLogin({ dominio, titulo }: { dominio: "oficina" | "cortado
   const [celular, setCelular] = useState("");
   const [senha, setSenha] = useState("");
   const [loading, setLoading] = useState(false);
+  const { captchaToken, resetar, widget } = useCaptcha();
 
   const entrar = async (e: React.FormEvent) => {
     e.preventDefault();
     if (celular.replace(/\D/g, "").length < 10) { toast.error("Informe o celular com DDD"); return; }
+    if (!captchaToken) return;
     setLoading(true);
-    const { error } = await signIn(emailSinteticoCelular(celular, dominio), senha);
+    const { error } = await signIn(emailSinteticoCelular(celular, dominio), senha, captchaToken);
     setLoading(false);
+    resetar();
     if (error) toast.error(/invalid/i.test(error.message) ? "Celular ou senha incorretos" : error.message);
   };
 
@@ -46,7 +50,8 @@ export function PortalLogin({ dominio, titulo }: { dominio: "oficina" | "cortado
               <Label htmlFor="senha">Senha</Label>
               <Input id="senha" type="password" value={senha} onChange={(e) => setSenha(e.target.value)} required />
             </div>
-            <Button type="submit" className="w-full" disabled={loading}>
+            {widget}
+            <Button type="submit" className="w-full" disabled={loading || !captchaToken}>
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogIn className="h-4 w-4" />}
               Entrar
             </Button>
