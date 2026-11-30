@@ -15,9 +15,6 @@ import QRCode from "qrcode";
 import { chamarRpc } from "@/lib/supabaseRpc";
 import { EncerrarCobrancaButton } from "@/components/atendimento/EncerrarCobrancaButton";
 
-const EXTERNAL_SUPABASE_URL = "https://ezdtulcrqzmgocamjwwl.supabase.co";
-const GERAR_PIX_URL = `${EXTERNAL_SUPABASE_URL}/functions/v1/inter-gerar-cobranca-pix`;
-
 export type CobrancaPix = {
   id: string | number;
   codigo_solicitacao?: string | null;
@@ -48,36 +45,19 @@ export async function gerarCobrancaPix(payload: {
   pedido_id?: string;
   conversa_id?: string | number;
 }): Promise<RespostaGeracao> {
-  let response: Response;
-  try {
-    response = await fetch(GERAR_PIX_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-  } catch (error) {
-    const detalhe = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
-    const conectividade = navigator.onLine ? "navegador online" : "navegador offline";
-    throw new Error(`Falha de rede/CORS antes de receber resposta (${detalhe}; ${conectividade}). Endpoint: ${GERAR_PIX_URL}`);
-  }
-
-  const texto = await response.text();
-  let resposta: RespostaGeracao = {};
-  if (texto) {
+  const { data, error } = await supabase.functions.invoke("inter-gerar-cobranca-pix", { body: payload });
+  if (error) {
+    let mensagem = error.message || "Falha ao gerar cobrança";
     try {
-      resposta = JSON.parse(texto) as RespostaGeracao;
+      const corpo = await (error as { context?: { json?: () => Promise<any> } }).context?.json?.();
+      mensagem = corpo?.error || corpo?.erro || mensagem;
     } catch {
-      if (!response.ok) throw new Error(`HTTP ${response.status}: ${texto}`);
-      throw new Error(`Resposta inválida do endpoint (HTTP ${response.status}): ${texto}`);
+      // corpo sem JSON: fica a mensagem do erro
     }
+    throw new Error(mensagem);
   }
-
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status} ${response.statusText}: ${resposta.erro || resposta.error || texto || "sem detalhes"}`);
-  }
-
-  if (resposta?.ok === false) throw new Error(resposta.erro || resposta.error || "Falha ao gerar cobrança");
-  return resposta;
+  if (data?.ok === false) throw new Error(data.erro || data.error || "Falha ao gerar cobrança");
+  return data as RespostaGeracao;
 }
 
 function ErroCobranca({ mensagem }: { mensagem: string }) {
@@ -161,17 +141,11 @@ export async function copiarQRCodeComoImagem(pixCopiaECola: string) {
   }
 }
 
-const CONSULTA_PIX_URL = "https://inter-mtls-bridge.vercel.app/api/consulta-pix";
-
 export async function atualizarStatusCobranca(codigoSolicitacao: string) {
-  const resposta = await fetch(`${CONSULTA_PIX_URL}?txid=${encodeURIComponent(codigoSolicitacao)}`);
-  const data = await resposta.json().catch(() => ({}));
-  if (!resposta.ok || !data?.status) throw new Error("Não foi possível consultar o status agora");
-  const { error } = await chamarRpc("banco_inter_atualizar_situacao" as any, {
-    p_codigo_solicitacao: codigoSolicitacao,
-    p_situacao: data.status,
+  const { data, error } = await supabase.functions.invoke("inter-consultar-cobranca", {
+    body: { codigo_solicitacao: codigoSolicitacao },
   });
-  if (error) throw error;
+  if (error || !data?.status) throw new Error("Não foi possível consultar o status agora");
   return String(data.status);
 }
 
