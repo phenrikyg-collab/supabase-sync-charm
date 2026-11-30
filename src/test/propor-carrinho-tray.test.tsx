@@ -198,6 +198,34 @@ describe("Preenchimento automático dos dados da Tray", () => {
     expect(screen.getByLabelText("CPF")).toHaveValue("123.456.789-01");
   });
 
+  it("ao corrigir o CEP, o endereço passa a ser o do CEP novo", async () => {
+    const porCep: Record<string, unknown> = {
+      "01310100": { logradouro: "Avenida Paulista", bairro: "Bela Vista", localidade: "São Paulo", uf: "SP" },
+      "30130010": { logradouro: "Rua da Bahia", bairro: "Centro", localidade: "Belo Horizonte", uf: "MG" },
+    };
+    global.fetch = vi.fn().mockImplementation(async (url: string) => ({
+      json: async () => porCep[url.match(/ws\/(\d+)\//)?.[1] ?? ""] ?? {},
+    })) as never;
+    montar();
+    fireEvent.change(screen.getByLabelText("CEP"), { target: { value: "01310100" } });
+    await waitFor(() => expect(screen.getByLabelText("Endereço")).toHaveValue("Avenida Paulista"));
+    fireEvent.change(screen.getByLabelText("CEP"), { target: { value: "30130010" } });
+    await waitFor(() => expect(screen.getByLabelText("Endereço")).toHaveValue("Rua da Bahia"));
+    expect(screen.getByLabelText("Bairro")).toHaveValue("Centro");
+    expect(screen.getByLabelText("Cidade")).toHaveValue("Belo Horizonte");
+    expect(screen.getByLabelText("UF")).toHaveValue("MG");
+  });
+
+  it("a primeira busca de CEP não apaga o endereço que veio da conversa", async () => {
+    vi.mocked(invokeEdgeFunction).mockResolvedValue({ ok: true, dados: { ...dadosFunction, endereco: "Av. Paulista, bloco B" }, fonte: { conversa: [], cadastro: true } } as never);
+    global.fetch = vi.fn().mockResolvedValue({
+      json: async () => ({ logradouro: "Avenida Paulista", bairro: "Bela Vista", localidade: "São Paulo", uf: "SP" }),
+    }) as never;
+    montar();
+    await waitFor(() => expect(global.fetch).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByLabelText("Endereço")).toHaveValue("Av. Paulista, bloco B"));
+  });
+
   it("Buscar de novo chama a function de novo aplicando as mesmas regras", async () => {
     vi.mocked(invokeEdgeFunction).mockResolvedValue({ ok: true, dados: dadosFunction, fonte: { conversa: [], cadastro: true } } as never);
     montar();

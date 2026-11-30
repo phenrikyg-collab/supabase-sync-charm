@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { abaAposMudancaDaUrl } from "@/lib/atendimentoAbas";
 import { useSearchParams } from "react-router-dom";
 import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -909,8 +910,7 @@ export default function Atendimento() {
   const naoLidasEmail = totalNaoLidasEmail(caixasEmail);
   const abaUrl = parametros.get("aba");
   useEffect(() => {
-    if (abaUrl === "email") setAbaPagina("email");
-    else setAbaPagina("conversas");
+    setAbaPagina((atual) => abaAposMudancaDaUrl(abaUrl, atual));
   }, [abaUrl]);
   /** Troca de aba sincronizada com o parâmetro ?aba da URL, para os links da lateral reabrirem a aba certa. */
   const mudarAba = useCallback(

@@ -226,6 +226,7 @@ export function FormularioProposta({
   const dadosTrayRef = useRef(dadosTray);
   dadosTrayRef.current = dadosTray;
   const cepTrayBuscado = useRef("");
+  const cepTrayAplicado = useRef("");
   useEffect(() => {
     const d = soDigitos(dadosTray.cep);
     if (d.length !== 8 || cepTrayBuscado.current === d) return;
@@ -234,15 +235,31 @@ export function FormularioProposta({
       .then((r) => r.json())
       .then((j) => {
         if (!j || j.erro) return;
-        // Só completa o que ficou vazio; não apaga endereço/bairro/cidade/UF que já
-        // vieram preenchidos (ex.: pela function whatsapp-dados-cliente).
-        setDadosTray((x) => ({
-          ...x,
-          endereco: x.endereco || j.logradouro || "",
-          bairro: x.bairro || j.bairro || "",
-          cidade: x.cidade || j.localidade || "",
-          uf: x.uf || j.uf || "",
-        }));
+        // Resposta de um CEP que já foi trocado de novo: descarta.
+        if (cepTrayBuscado.current !== d) return;
+        // Primeira busca: só completa o que ficou vazio, sem apagar endereço/bairro/cidade/UF
+        // que já vieram preenchidos (ex.: pela function whatsapp-dados-cliente).
+        // CEP trocado depois de uma busca já aplicada: o endereço do CEP novo prevalece,
+        // senão o pedido sairia com o endereço do CEP anterior.
+        const cepTrocado = cepTrayAplicado.current !== "" && cepTrayAplicado.current !== d;
+        cepTrayAplicado.current = d;
+        setDadosTray((x) =>
+          cepTrocado
+            ? {
+                ...x,
+                endereco: j.logradouro || x.endereco,
+                bairro: j.bairro || x.bairro,
+                cidade: j.localidade || x.cidade,
+                uf: j.uf || x.uf,
+              }
+            : {
+                ...x,
+                endereco: x.endereco || j.logradouro || "",
+                bairro: x.bairro || j.bairro || "",
+                cidade: x.cidade || j.localidade || "",
+                uf: x.uf || j.uf || "",
+              },
+        );
       })
       .catch(() => {});
   }, [dadosTray.cep]);
