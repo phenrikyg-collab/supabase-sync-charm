@@ -102,7 +102,7 @@ export default function Login() {
               </div>
             )}
             {recuperando ? (
-              <p className="text-xs text-muted-foreground">Enviamos um link para você criar uma nova senha.</p>
+              <p className="text-xs text-muted-foreground">Informe seu e-mail para receber o link de nova senha.</p>
             ) : (
               <div className="space-y-2">
                 <Label htmlFor="password">Senha</Label>
