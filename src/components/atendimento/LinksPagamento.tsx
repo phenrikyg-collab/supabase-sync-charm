@@ -57,7 +57,12 @@ export function StatusLinkBadge({ status }: { status?: string | null }) {
 }
 
 async function conferirLink(id: string | number) {
-  const resposta = await fetch(`${CONFERIR_LINK_URL}?link_id=${encodeURIComponent(String(id))}&salvar=1`);
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session) throw new Error("Sessão expirada, faça login de novo");
+  const resposta = await fetch(`${CONFERIR_LINK_URL}?link_id=${encodeURIComponent(String(id))}&salvar=1`, {
+    headers: { Authorization: `Bearer ${session.access_token}` },
+  });
+  if (resposta.status === 401) throw new Error("Sessão expirada, faça login de novo");
   const texto = await resposta.text();
   let dados: any = {};
   if (texto) {
