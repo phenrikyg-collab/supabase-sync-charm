@@ -67,13 +67,18 @@ export function SeletorFigurinhas({
       toast({ title: "Conversa sem telefone", variant: "destructive" });
       return;
     }
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) {
+      toast({ title: "Faça login de novo", variant: "destructive" });
+      return;
+    }
     setEnviando(f.intent_tag);
     try {
       const resposta = await fetch(`${SUPABASE_URL}/functions/v1/figurinhas-enviar`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+          Authorization: `Bearer ${session?.access_token ?? ""}`,
           apikey: SUPABASE_ANON_KEY,
         },
         body: JSON.stringify({ telefone, intent_tag: f.intent_tag, conversa_id: conversaId }),
