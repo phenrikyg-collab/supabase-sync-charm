@@ -541,11 +541,14 @@ export function FormularioProposta({
         valor_frete: paraNumero(frete).toFixed(2),
         desconto: descontoTotal.toFixed(2),
       };
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) throw new Error("Sessão expirada, faça login de novo");
       const r = await fetch(PROPOR_CARRINHO_URL, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
         body: JSON.stringify(payload),
       });
+      if (r.status === 401) throw new Error("Sessão expirada, faça login de novo");
       const texto = await r.text();
       let json: RespostaProposta = {};
       if (texto) {
@@ -1466,11 +1469,14 @@ export function PropostaDaConversa({
   async function gerar(formaPagamento: "cartao" | "pix") {
     setGerando(formaPagamento);
     try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) throw new Error("Sessão expirada, faça login de novo");
       const resp = await fetch(`${EXTERNAL_SUPABASE_URL}/functions/v1/confirmar-proposta-carrinho`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
         body: JSON.stringify({ proposta_id: id, forma_pagamento: formaPagamento, telefone }),
       });
+      if (resp.status === 401) throw new Error("Sessão expirada, faça login de novo");
       const texto = await resp.text();
       let corpo: any = null;
       try {

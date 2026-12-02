@@ -134,7 +134,7 @@ describe("Texto do carrinho e geração da cobrança", () => {
     await waitFor(() => expect(screen.getByDisplayValue("Carrinho com Pix")).toBeInTheDocument());
   });
 
-  it("confirma proposta sem Authorization e mostra o campo error sem alterar", async () => {
+  it("confirma proposta com Authorization e mostra o campo error sem alterar", async () => {
     vi.mocked(chamarRpc).mockResolvedValue({ data: { id: "P1", status: "aguardando_confirmacao", total_cartao: 100 }, error: null } as never);
     global.fetch = vi.fn().mockResolvedValue({ ok: false, text: async () => JSON.stringify({ error: "Limite do servidor", erro: "Outro erro" }) }) as never;
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -142,7 +142,36 @@ describe("Texto do carrinho e geração da cobrança", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Gerar link (cartão)" }));
     fireEvent.click(screen.getByRole("button", { name: "Gerar e enviar" }));
     await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: "Limite do servidor", variant: "destructive" }));
-    expect(vi.mocked(fetch).mock.calls[0][1]?.headers).toEqual({ "Content-Type": "application/json" });
+    expect(vi.mocked(fetch).mock.calls[0][1]?.headers).toEqual({ "Content-Type": "application/json", Authorization: "Bearer token-teste" });
+  });
+
+  it("envia proposta no WhatsApp com o token da sessão", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) }) as never;
+    montar({ trayCustomerId: 123 });
+    fireEvent.click(screen.getByRole("button", { name: "Enviar proposta no WhatsApp" }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: "Proposta enviada no WhatsApp" }));
+    expect(vi.mocked(fetch).mock.calls[0][1]?.headers).toMatchObject({ Authorization: "Bearer token-teste" });
+  });
+
+  it.each(["sem sessão", "401"])("não envia proposta no WhatsApp com %s", async (cenario) => {
+    if (cenario === "sem sessão") vi.mocked(supabase.auth.getSession).mockResolvedValue({ data: { session: null }, error: null });
+    else global.fetch = vi.fn().mockResolvedValue({ status: 401 }) as never;
+    montar({ trayCustomerId: 123 });
+    fireEvent.click(screen.getByRole("button", { name: "Enviar proposta no WhatsApp" }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ description: "Sessão expirada, faça login de novo", variant: "destructive" })));
+    if (cenario === "sem sessão") expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(["sem sessão", "401"])("não confirma cobrança com %s", async (cenario) => {
+    if (cenario === "sem sessão") vi.mocked(supabase.auth.getSession).mockResolvedValue({ data: { session: null }, error: null });
+    else global.fetch = vi.fn().mockResolvedValue({ status: 401 }) as never;
+    vi.mocked(chamarRpc).mockResolvedValue({ data: { id: "P1", status: "aguardando_confirmacao", total_cartao: 100 }, error: null } as never);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><PropostaDaConversa conversaId={1} propostaId="P1" /></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Gerar link (cartão)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Gerar e enviar" }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: "Sessão expirada, faça login de novo", variant: "destructive" }));
+    if (cenario === "sem sessão") expect(fetch).not.toHaveBeenCalled();
   });
 });
 
