@@ -9,11 +9,26 @@ import { toast } from "@/hooks/use-toast";
 import { Copy, Link2, Loader2, Plus, Trash2, Truck } from "lucide-react";
 import { formatarValorParaAPI } from "@/components/atendimento/CobrancaPix";
 import { BuscaProduto, ProdutoPagamento, moedaBR, precoProduto } from "@/components/atendimento/BuscaProduto";
+import { supabase } from "@/integrations/supabase/client";
 
 
 const EXTERNAL_SUPABASE_URL = "https://ezdtulcrqzmgocamjwwl.supabase.co";
 const CRIAR_LINK_URL = `${EXTERNAL_SUPABASE_URL}/functions/v1/criar-link-pagamento`;
 const CALCULAR_FRETE_URL = `${EXTERNAL_SUPABASE_URL}/functions/v1/calcular-frete`;
+
+const SESSAO_EXPIRADA = "Sessão expirada, faça login de novo";
+
+/** Limite por link gerado pelo painel, em reais. */
+export const LIMITE_LINK_PAINEL = 2000;
+export const AVISO_LIMITE_LINK = "Links gerados pelo painel têm limite de R$ 2.000,00.";
+
+export const passaDoLimiteLink = (valor: number) => valor > LIMITE_LINK_PAINEL;
+
+/** E-mail opcional: vazio é aceito; preenchido precisa ser válido. */
+export const emailLinkAceito = (email: string) => {
+  const limpo = email.trim();
+  return limpo === "" || /\S+@\S+\.\S+/.test(limpo);
+};
 
 export type ItemResolvido = {
   nome?: string;
@@ -72,22 +87,32 @@ export async function criarLinkPagamento(payload: {
   itens?: ItemPayload[];
   valor_frete?: string;
   desconto?: string;
-  customer_email: string;
+  customer_email?: string;
   descricao?: string;
   order_number?: string;
   conversa_id?: string | number;
 }): Promise<{ url: string; itens_resolvidos: ItemResolvido[] }> {
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  if (!session) throw new Error(SESSAO_EXPIRADA);
+
   let response: Response;
   try {
     response = await fetch(CRIAR_LINK_URL, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${session?.access_token ?? ""}`,
+      },
       body: JSON.stringify(payload),
     });
   } catch (error) {
     const detalhe = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
     throw new Error(`Falha de rede antes de receber resposta (${detalhe}). Endpoint: ${CRIAR_LINK_URL}`);
   }
+
+  if (response.status === 401) throw new Error(SESSAO_EXPIRADA);
 
   const texto = await response.text();
   let resposta: RespostaLink = {};
@@ -185,7 +210,7 @@ function FormularioLink({
   const [resolvidos, setResolvidos] = useState<ItemResolvido[]>([]);
   const [erro, setErro] = useState("");
 
-  const emailValido = /\S+@\S+\.\S+/.test(email.trim());
+  const emailInvalido = !emailLinkAceito(email);
   const precoItem = (i: ItemCarrinho) =>
     i.produto_id ? i.preco_catalogo ?? 0 : paraNumero(i.valor_unitario);
   const subtotal = itens.reduce((acc, i) => acc + precoItem(i) * (i.quantidade || 0), 0);
@@ -193,8 +218,12 @@ function FormularioLink({
   const itensIncompletos = itens.filter((i) => !itemCompleto(i));
   const carrinhoValido = itens.length > 0 && itensIncompletos.length === 0;
 
+  const acimaDoLimite = passaDoLimiteLink(modo === "unico" ? paraNumero(valor) : totalCarrinho);
+
   const valido =
-    emailValido && (modo === "unico" ? valor.trim().length > 0 : carrinhoValido);
+    !emailInvalido &&
+    !acimaDoLimite &&
+    (modo === "unico" ? valor.trim().length > 0 : carrinhoValido);
 
   const atualizarItem = (index: number, patch: Partial<ItemCarrinho>) =>
     setItens((prev) => prev.map((it, i) => (i === index ? { ...it, ...patch } : it)));
@@ -286,7 +315,7 @@ function FormularioLink({
         );
       }
       const base = {
-        customer_email: email.trim(),
+        ...(email.trim() ? { customer_email: email.trim() } : {}),
         order_number: pedido.trim() || undefined,
         conversa_id: conversaId,
       };
@@ -324,14 +353,17 @@ function FormularioLink({
   const camposComuns = (
     <div className={compacto ? "space-y-3" : "grid gap-3 sm:grid-cols-2"}>
       <div className="space-y-1.5">
-        <Label htmlFor="link-email">E-mail da cliente</Label>
+        <Label htmlFor="link-email">E-mail da cliente (opcional)</Label>
         <Input
           id="link-email"
           type="email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           placeholder="cliente@email.com"
+          aria-invalid={emailInvalido || undefined}
+          className={emailInvalido ? "border-destructive focus-visible:ring-destructive" : undefined}
         />
+        {emailInvalido && <p className="text-xs text-destructive">E-mail inválido. Corrija ou deixe em branco.</p>}
       </div>
       <div className="space-y-1.5">
         <Label htmlFor="link-pedido">Pedido (opcional)</Label>
@@ -592,6 +624,11 @@ function FormularioLink({
         {gerando ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Link2 className="mr-2 h-4 w-4" />}
         Gerar link de pagamento
       </Button>
+      {acimaDoLimite && (
+        <p role="alert" className="text-xs text-destructive">
+          {AVISO_LIMITE_LINK}
+        </p>
+      )}
       {resolvidos.length > 0 && (
         <div className="space-y-1.5 rounded-md border border-border bg-muted/40 p-3">
           <p className="text-xs font-semibold text-foreground">Itens usados no link (preços reais)</p>
