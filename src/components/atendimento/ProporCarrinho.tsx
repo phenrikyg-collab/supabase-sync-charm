@@ -284,7 +284,7 @@ export function FormularioProposta({
   const total = Math.max(subtotal + paraNumero(frete) - descontoTotal, 0);
   const itensIncompletos = itens.filter((i) => !itemCompleto(i));
   const emailPreenchido = /\S+@\S+\.\S+/.test(email.trim());
-  const emailValido = modoTexto ? emailPreenchido : email.trim() === "" || emailPreenchido;
+  const emailValido = email.trim() === "" || emailPreenchido;
   const semCadastroTray = !modoTexto && !(trayCustomerId ?? contexto?.tray_customer_id);
   const TRAY_OBRIGATORIOS = ["nome", "cpf", "email", "telefone", "cep", "endereco", "numero", "bairro", "cidade", "uf"] as const;
   const TRAY_ROTULO_FALTA: Record<(typeof TRAY_OBRIGATORIOS)[number], string> = {
@@ -616,12 +616,13 @@ export function FormularioProposta({
           "Há itens incompletos: cada item precisa de um produto do catálogo OU descrição e valor unitário.",
         );
       }
-      if (!emailPreenchido) throw new Error("Informe o e-mail da cliente para gerar o link de pagamento.");
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) throw new Error("Sessão expirada, faça login de novo");
       const r = await fetch(GERAR_TEXTO_URL, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
         body: JSON.stringify({
-          customer_email: email.trim(),
+          ...(email.trim() ? { customer_email: email.trim() } : {}),
           itens: itens.map((i) =>
             i.produto_id
               ? {
@@ -639,6 +640,7 @@ export function FormularioProposta({
           desconto: descontoTotal.toFixed(2) || "0",
         }),
       });
+      if (r.status === 401) throw new Error("Sessão expirada, faça login de novo");
       const bruto = await r.text();
       let json: RespostaTexto = {};
       if (bruto) {
@@ -714,7 +716,7 @@ export function FormularioProposta({
           </div>
           <p className="text-xs text-muted-foreground">
             A cliente já recebeu as fotos dos produtos e o resumo completo no WhatsApp. Nenhuma ação a mais é
-            necessária — o bot gera a cobrança automaticamente quando ela confirmar a forma de pagamento.
+            necessária, o bot gera a cobrança automaticamente quando ela confirmar a forma de pagamento.
           </p>
         </div>
         <Button variant="outline" className="w-full" onClick={limpar}>
@@ -728,7 +730,7 @@ export function FormularioProposta({
     <div className="space-y-3">
       {!telefone && !modoTexto && (
         <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
-          Esta conversa não tem telefone identificado — não é possível enviar a proposta.
+          Esta conversa não tem telefone identificado, não é possível enviar a proposta.
         </p>
       )}
 
@@ -1040,7 +1042,7 @@ export function FormularioProposta({
 
       <div className="space-y-1.5">
         <Label htmlFor="proposta-email">
-          {modoTexto ? "E-mail da cliente (obrigatório)" : "E-mail da cliente (opcional)"}
+          E-mail da cliente (opcional)
         </Label>
         <Input
           id="proposta-email"
@@ -1048,12 +1050,12 @@ export function FormularioProposta({
           onChange={(e) => setEmail(e.target.value)}
           placeholder="cliente@email.com"
           type="email"
+          aria-invalid={!emailValido || undefined}
+          className={!emailValido ? "border-destructive" : undefined}
         />
         {!emailValido && (
           <p className="text-xs text-destructive">
-            {modoTexto && email.trim() === ""
-              ? "Informe o e-mail para gerar o link de pagamento."
-              : "E-mail inválido."}
+            E-mail inválido.
           </p>
         )}
       </div>
@@ -1172,6 +1174,11 @@ export function FormularioProposta({
         )}
         {modoTexto ? "Gerar texto do carrinho" : "Enviar proposta no WhatsApp"}
       </Button>
+      {modoTexto && total > 2000 && (
+        <p role="alert" className="text-xs text-warning">
+          Links gerados pelo painel têm limite de R$ 2.000,00. O texto sai sem o link de cartão.
+        </p>
+      )}
 
       {erro && (
         <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3">
@@ -1217,19 +1224,14 @@ export function ResultadoTexto({ dados, onNovo }: { dados: RespostaTexto; onNovo
 
   return (
     <div className="space-y-3">
-      {avisos.length > 0 && (
-        <div role="alert" className="space-y-1 rounded-md border border-warning/40 bg-warning/10 p-3">
-          <p className="flex items-center gap-2 text-xs font-semibold text-warning">
+      {avisos.map((aviso, i) => (
+        <div key={i} role="alert" className="rounded-md border border-warning/40 bg-warning/10 p-3">
+          <p className="flex items-start gap-2 break-words text-xs text-warning">
             <AlertTriangle className="h-3.5 w-3.5" />
-            O texto pode estar incompleto
+            {aviso}
           </p>
-          <ul className="list-disc pl-5 text-xs text-muted-foreground">
-            {avisos.map((a, i) => (
-              <li key={i}>{String(a)}</li>
-            ))}
-          </ul>
         </div>
-      )}
+      ))}
 
       <div className="space-y-2">
         <Label className="text-xs">Texto pronto para enviar</Label>
@@ -1446,11 +1448,11 @@ export function PropostaDaConversa({
   const forma = String(proposta.forma_pagamento ?? "").toLowerCase();
 
   const rotulo = aguardando
-    ? "Proposta enviada — aguardando confirmação"
+    ? "Proposta enviada: aguardando confirmação"
     : confirmado
       ? forma.includes("pix")
-        ? "Confirmado — Pix gerado"
-        : "Confirmado — Link de pagamento gerado"
+        ? "Confirmado: Pix gerado"
+        : "Confirmado: Link de pagamento gerado"
       : `Proposta: ${status || "sem status"}`;
 
   const valorDe = (f: "cartao" | "pix") =>
@@ -1476,11 +1478,11 @@ export function PropostaDaConversa({
       } catch {
         corpo = { erro: texto };
       }
-      const msgErro = corpo?.erro ?? corpo?.error ?? corpo?.message;
+      const msgErro = corpo?.error ?? corpo?.erro ?? corpo?.message;
       if (!resp.ok || corpo?.ok === false) {
         if (String(msgErro ?? "").toLowerCase().includes("ja processada") ||
             String(msgErro ?? "").toLowerCase().includes("já processada")) {
-          toast({ title: "Essa proposta já foi confirmada", variant: "destructive" });
+          toast({ title: msgErro, variant: "destructive" });
           recarregar();
           return;
         }

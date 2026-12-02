@@ -1,7 +1,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { FormularioProposta } from "@/components/atendimento/ProporCarrinho";
+import { FormularioProposta, PropostaDaConversa } from "@/components/atendimento/ProporCarrinho";
+import { supabase } from "@/integrations/supabase/client";
+import { toast } from "@/hooks/use-toast";
 import { chamarRpc } from "@/lib/supabaseRpc";
 import { invokeEdgeFunction } from "@/lib/edgeFunctions";
 
@@ -9,7 +11,7 @@ vi.mock("@/lib/supabaseRpc", () => ({ chamarRpc: vi.fn() }));
 vi.mock("@/lib/edgeFunctions", () => ({ invokeEdgeFunction: vi.fn() }));
 vi.mock("@/hooks/use-toast", () => ({ toast: vi.fn() }));
 vi.mock("@/integrations/supabase/client", () => ({
-  supabase: { functions: { invoke: vi.fn() }, storage: { from: () => ({ upload: vi.fn() }) } },
+  supabase: { auth: { getSession: vi.fn() }, functions: { invoke: vi.fn() }, storage: { from: () => ({ upload: vi.fn() }) } },
 }));
 vi.mock("@/components/cashback/JuntarCupons", () => ({ JuntarCupons: () => null }));
 vi.mock("@/components/atendimento/SeletorVariante", () => ({ SeletorVariante: () => null }));
@@ -64,9 +66,84 @@ function montar(props: { nomeInicial?: string; telefone?: string; trayCustomerId
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(supabase.auth.getSession).mockResolvedValue({ data: { session: { access_token: "token-teste" } }, error: null } as never);
   vi.mocked(chamarRpc).mockResolvedValue({ data: null, error: null } as never);
   vi.mocked(invokeEdgeFunction).mockResolvedValue({ ok: true, dados: {}, fonte: { conversa: [], cadastro: false } } as never);
   global.fetch = vi.fn().mockResolvedValue({ json: async () => ({}) }) as never;
+});
+
+describe("Texto do carrinho e geração da cobrança", () => {
+  function montarTexto(quantidade = 1) {
+    render(<FormularioProposta modo="texto" />);
+    fireEvent.click(screen.getByText("add-produto"));
+    if (quantidade !== 1) fireEvent.change(screen.getByRole("spinbutton"), { target: { value: quantidade } });
+  }
+
+  function respostaTexto() {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => JSON.stringify({ texto: "Carrinho com Pix", avisos: ["Link de cartão não gerado: valor do link acima do limite de R$ 2000.00"] }) }) as never;
+  }
+
+  it("permite e-mail vazio, omite customer_email e envia o login no modo texto", async () => {
+    respostaTexto();
+    montarTexto();
+    const botao = screen.getByRole("button", { name: "Gerar texto do carrinho" });
+    expect(botao).toBeEnabled();
+    fireEvent.click(botao);
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    const [, opcoes] = vi.mocked(fetch).mock.calls[0];
+    expect(opcoes?.headers).toMatchObject({ Authorization: "Bearer token-teste" });
+    expect(JSON.parse(String(opcoes?.body))).not.toHaveProperty("customer_email");
+    await waitFor(() => expect(screen.getByDisplayValue("Carrinho com Pix")).toBeInTheDocument());
+  });
+
+  it("bloqueia e-mail preenchido inválido e envia o válido sem espaços", async () => {
+    respostaTexto();
+    montarTexto();
+    const email = screen.getByLabelText("E-mail da cliente (opcional)");
+    fireEvent.change(email, { target: { value: "invalido" } });
+    expect(screen.getByRole("button", { name: "Gerar texto do carrinho" })).toBeDisabled();
+    fireEvent.change(email, { target: { value: " cliente@exemplo.com " } });
+    fireEvent.click(screen.getByRole("button", { name: "Gerar texto do carrinho" }));
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body)).customer_email).toBe("cliente@exemplo.com");
+  });
+
+  it("não faz a chamada sem sessão", async () => {
+    vi.mocked(supabase.auth.getSession).mockResolvedValue({ data: { session: null }, error: null });
+    montarTexto();
+    fireEvent.click(screen.getByRole("button", { name: "Gerar texto do carrinho" }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ description: "Sessão expirada, faça login de novo" })));
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("trata HTTP 401 como sessão expirada antes de ler o corpo", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ status: 401 }) as never;
+    montarTexto();
+    fireEvent.click(screen.getByRole("button", { name: "Gerar texto do carrinho" }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ description: "Sessão expirada, faça login de novo" })));
+  });
+
+  it("permite gerar texto acima de R$ 2.000 e mantém o Pix mesmo com avisos", async () => {
+    respostaTexto();
+    montarTexto(21);
+    expect(screen.getByRole("button", { name: "Gerar texto do carrinho" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Gerar texto do carrinho" }));
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    const corpo = JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body));
+    expect(corpo.itens[0].quantidade).toBe(21);
+    await waitFor(() => expect(screen.getByDisplayValue("Carrinho com Pix")).toBeInTheDocument());
+  });
+
+  it("confirma proposta sem Authorization e mostra o campo error sem alterar", async () => {
+    vi.mocked(chamarRpc).mockResolvedValue({ data: { id: "P1", status: "aguardando_confirmacao", total_cartao: 100 }, error: null } as never);
+    global.fetch = vi.fn().mockResolvedValue({ ok: false, text: async () => JSON.stringify({ error: "Limite do servidor", erro: "Outro erro" }) }) as never;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><PropostaDaConversa conversaId={1} propostaId="P1" /></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Gerar link (cartão)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Gerar e enviar" }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: "Limite do servidor", variant: "destructive" }));
+    expect(vi.mocked(fetch).mock.calls[0][1]?.headers).toEqual({ "Content-Type": "application/json" });
+  });
 });
 
 describe("Dados para o pedido na Tray", () => {
