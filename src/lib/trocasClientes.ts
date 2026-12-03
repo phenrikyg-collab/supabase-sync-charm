@@ -77,9 +77,15 @@ const FUNCOES_URL = "https://ezdtulcrqzmgocamjwwl.supabase.co/functions/v1";
 
 export async function refazerResumo(tray_customer_id: string | number) {
   const { data } = await supabase.auth.getSession();
+  let session = data.session;
+  if (!session?.access_token) {
+    const { data: renovada } = await supabase.auth.refreshSession();
+    session = renovada.session;
+  }
+  if (!session?.access_token) throw new Error("Sua sessão expirou, entre de novo");
   const r = await fetch(`${FUNCOES_URL}/reversa-clientes-resumo-ia`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${data?.session?.access_token ?? ""}`, "Content-Type": "application/json" },
+    headers: { Authorization: `Bearer ${session.access_token}`, "Content-Type": "application/json" },
     body: JSON.stringify({ acao: "um", tray_customer_id }),
   });
   let corpo: any = null;

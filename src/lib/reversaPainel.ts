@@ -191,11 +191,16 @@ export async function funcaoTroca(
   corpo: { acao: "simular" | "criar"; solicitacao_id: string },
 ): Promise<{ status: number; dados: any }> {
   const { data } = await supabase.auth.getSession();
-  const token = data?.session?.access_token;
+  let session = data.session;
+  if (!session?.access_token) {
+    const { data: renovada } = await supabase.auth.refreshSession();
+    session = renovada.session;
+  }
+  if (!session?.access_token) throw new Error("Sua sessão expirou, entre de novo");
   const resposta = await fetch(`${FUNCOES_URL}/${nome}`, {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${token ?? ""}`,
+      Authorization: `Bearer ${session.access_token}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify(corpo),

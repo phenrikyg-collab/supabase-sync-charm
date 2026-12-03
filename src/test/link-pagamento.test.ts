@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const getSession = vi.fn();
-vi.mock("@/integrations/supabase/client", () => ({ supabase: { auth: { getSession: () => getSession() } } }));
+const refreshSession = vi.fn();
+vi.mock("@/integrations/supabase/client", () => ({
+  supabase: { auth: { getSession: () => getSession(), refreshSession: () => refreshSession() } },
+}));
 
 import { criarLinkPagamento, emailLinkAceito, passaDoLimiteLink } from "@/components/atendimento/LinkPagamento";
 
@@ -10,6 +13,8 @@ const resposta = (status: number, corpo: unknown) =>
 
 beforeEach(() => {
   getSession.mockReset();
+  refreshSession.mockReset();
+  refreshSession.mockResolvedValue({ data: { session: null } });
   global.fetch = vi.fn() as never;
 });
 
@@ -22,9 +27,20 @@ describe("link de pagamento", () => {
     expect((init.headers as Record<string, string>).Authorization).toBe("Bearer tok123");
   });
 
+  it("renova a sessão quando o token salvo está vazio", async () => {
+    getSession.mockResolvedValue({ data: { session: { access_token: "" } } });
+    refreshSession.mockResolvedValue({ data: { session: { access_token: "token-renovado" } } });
+    vi.mocked(global.fetch).mockResolvedValue(resposta(200, { ok: true, url: "https://pg/2" }));
+    await expect(criarLinkPagamento({ valor: "10.00" })).resolves.toMatchObject({ url: "https://pg/2" });
+    expect(refreshSession).toHaveBeenCalledOnce();
+    const init = vi.mocked(global.fetch).mock.calls[0][1] as RequestInit;
+    expect((init.headers as Record<string, string>).Authorization).toBe("Bearer token-renovado");
+  });
+
   it("sem sessão não chama o servidor", async () => {
     getSession.mockResolvedValue({ data: { session: null } });
     await expect(criarLinkPagamento({ valor: "10.00" })).rejects.toThrow("Sessão expirada, faça login de novo");
+    expect(refreshSession).toHaveBeenCalledOnce();
     expect(global.fetch).not.toHaveBeenCalled();
   });
 

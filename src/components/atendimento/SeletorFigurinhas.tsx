@@ -5,7 +5,6 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 import { supabase } from "@/integrations/supabase/client";
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from "@/lib/edgeFunctions";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
@@ -67,34 +66,35 @@ export function SeletorFigurinhas({
       toast({ title: "Conversa sem telefone", variant: "destructive" });
       return;
     }
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) {
-      toast({ title: "Faça login de novo", variant: "destructive" });
+    const { data } = await supabase.auth.getSession();
+    let session = data.session;
+    if (!session?.access_token) {
+      const { data: renovada } = await supabase.auth.refreshSession();
+      session = renovada.session;
+    }
+    if (!session?.access_token) {
+      toast({ title: "Sua sessão expirou, entre de novo", variant: "destructive" });
       return;
     }
     setEnviando(f.intent_tag);
     try {
-      const resposta = await fetch(`${SUPABASE_URL}/functions/v1/figurinhas-enviar`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${session?.access_token ?? ""}`,
-          apikey: SUPABASE_ANON_KEY,
-        },
-        body: JSON.stringify({ telefone, intent_tag: f.intent_tag, conversa_id: conversaId }),
+      const { data: corpo, error } = await supabase.functions.invoke("figurinhas-enviar", {
+        body: { telefone, intent_tag: f.intent_tag, conversa_id: conversaId },
       });
-      const corpo = await resposta.json().catch(() => ({}));
-      if (resposta.status === 409 && corpo?.janela_fechada) {
-        setJanelaFechada(true);
-        toast({
-          title: "Passou de 24h desde a última mensagem da cliente, só dá para reabrir por template",
-          variant: "destructive",
-        });
-        return;
+      if (error) {
+        const contexto = error.context instanceof Response ? error.context : null;
+        const corpoErro = contexto ? await contexto.json().catch(() => ({})) : {};
+        if (contexto?.status === 409 && corpoErro?.janela_fechada) {
+          setJanelaFechada(true);
+          toast({
+            title: "Passou de 24h desde a última mensagem da cliente, só dá para reabrir por template",
+            variant: "destructive",
+          });
+          return;
+        }
+        throw new Error(corpoErro?.error || corpoErro?.mensagem || error.message);
       }
-      if (!resposta.ok || corpo?.error) {
-        throw new Error(corpo?.error || corpo?.mensagem || `Falha no envio (${resposta.status})`);
-      }
+      if (corpo?.error) throw new Error(corpo.error);
       setAberto(false);
       onEnviada?.();
     } catch (e: any) {

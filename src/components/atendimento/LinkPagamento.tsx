@@ -92,10 +92,13 @@ export async function criarLinkPagamento(payload: {
   order_number?: string;
   conversa_id?: string | number;
 }): Promise<{ url: string; itens_resolvidos: ItemResolvido[] }> {
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
-  if (!session) throw new Error(SESSAO_EXPIRADA);
+  const { data } = await supabase.auth.getSession();
+  let session = data.session;
+  if (!session?.access_token) {
+    const { data: renovada } = await supabase.auth.refreshSession();
+    session = renovada.session;
+  }
+  if (!session?.access_token) throw new Error(SESSAO_EXPIRADA);
 
   let response: Response;
   try {
@@ -103,7 +106,7 @@ export async function criarLinkPagamento(payload: {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${session?.access_token ?? ""}`,
+        Authorization: `Bearer ${session.access_token}`,
       },
       body: JSON.stringify(payload),
     });
