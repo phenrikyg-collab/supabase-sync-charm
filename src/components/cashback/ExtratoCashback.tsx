@@ -33,6 +33,12 @@ export function cuponsAtivosDe(extrato: Record<string, any>): Linha[] {
   return listaDe(extrato?.cupons).filter((c) => String(c.status ?? "").toLowerCase() === "ativo");
 }
 
+/** Mensagem que veio da RPC de retirada; a genérica só entra se não vier nenhuma. */
+export function mensagemErroRetirada(e: any): string {
+  const texto = typeof e === "string" ? e : e?.message || e?.details || e?.hint;
+  return String(texto ?? "").trim() || "Não foi possível retirar o cupom.";
+}
+
 /** Miolo do painel de cashback da cliente: resumo, cupons, extrato e ações. */
 export function ExtratoCashback({ extrato, customer, onAtualizado, compacto = false }: Props) {
   const { user } = useAuth();
@@ -50,7 +56,6 @@ export function ExtratoCashback({ extrato, customer, onAtualizado, compacto = fa
   const cupons = listaDe(extrato?.cupons);
   const lancamentos = listaDe(extrato?.lancamentos);
   const ativos = cuponsAtivosDe(extrato);
-  const cupomAtivo = ativos[0] ?? null;
   const somaAtivos = ativos.reduce((s, c) => s + numero(c.valor), 0);
   const totalUsado = lancamentos
     .filter((l) => String(l.tipo ?? "") === "debito_uso")
@@ -95,7 +100,7 @@ export function ExtratoCashback({ extrato, customer, onAtualizado, compacto = fa
       setMotivoRetirada("");
       onAtualizado?.();
     } catch (e: any) {
-      toast.error(e?.message ?? "Não foi possível retirar o cupom.");
+      toast.error(mensagemErroRetirada(e));
     } finally {
       setSalvando(false);
     }
@@ -144,9 +149,21 @@ export function ExtratoCashback({ extrato, customer, onAtualizado, compacto = fa
                     {c.pedido_id ? ` · usado no pedido ${c.pedido_id}` : ""}
                   </p>
                 </div>
-                <Badge variant="outline" className={corStatus(c.status)}>
-                  {ROTULO_STATUS[String(c.status).toLowerCase()] ?? c.status}
-                </Badge>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Badge variant="outline" className={corStatus(c.status)}>
+                    {ROTULO_STATUS[String(c.status).toLowerCase()] ?? c.status}
+                  </Badge>
+                  {String(c.status ?? "").toLowerCase() === "ativo" && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="text-danger hover:text-danger"
+                      onClick={() => { setMotivoRetirada(""); setCupomRetirar(c); }}
+                    >
+                      Retirar
+                    </Button>
+                  )}
+                </div>
               </div>
             ))}
           </div>
@@ -198,11 +215,6 @@ export function ExtratoCashback({ extrato, customer, onAtualizado, compacto = fa
         {ativos.length >= 2 && customer && (
           <JuntarCupons customer={customer} compacto={compacto} onJuntado={() => onAtualizado?.()} />
         )}
-        {cupomAtivo && (
-          <Button size="sm" variant="outline" onClick={() => setCupomRetirar(cupomAtivo)}>
-            Retirar cupom
-          </Button>
-        )}
       </div>
 
       <Dialog open={dialogoCredito} onOpenChange={setDialogoCredito}>
@@ -244,7 +256,10 @@ export function ExtratoCashback({ extrato, customer, onAtualizado, compacto = fa
       <Dialog open={!!cupomRetirar} onOpenChange={(o) => !o && setCupomRetirar(null)}>
         <DialogContent className={compacto ? "font-whatsapp" : undefined}>
           <DialogHeader>
-            <DialogTitle>Retirar cupom</DialogTitle>
+            <DialogTitle>
+              Retirar cupom{cupomRetirar?.code ? ` ${cupomRetirar.code}` : ""}
+              {cupomRetirar ? ` (${brl(cupomRetirar.valor)})` : ""}
+            </DialogTitle>
             <DialogDescription>
               Isso apaga o cupom da loja e tira o crédito. A cliente perde o valor.
             </DialogDescription>
