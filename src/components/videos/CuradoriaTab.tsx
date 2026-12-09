@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -14,6 +15,8 @@ import {
   videosCandidatos,
   marcarNoSite,
   produtosPorIds,
+  pecasDosVideos,
+  CHAVE_VIDEOS,
   formatarViews,
   dataRelativa,
   type CandidatoVideo,
@@ -52,31 +55,42 @@ export function CuradoriaTab() {
   const { toast } = useToast();
   const [busca, setBusca] = useState("");
   const [apenasMarcados, setApenasMarcados] = useState(false);
-  const [itens, setItens] = useState<CandidatoVideo[]>([]);
-  const [carregando, setCarregando] = useState(true);
+  const [buscaAplicada, setBuscaAplicada] = useState("");
   const [selecionados, setSelecionados] = useState<string[]>([]);
-  const [produtos, setProdutos] = useState<Record<string, ProdutoPai>>({});
   const [pecas, setPecas] = useState<CandidatoVideo | null>(null);
-
-  const carregar = async () => {
-    setCarregando(true);
-    try {
-      const dados = await videosCandidatos(busca, apenasMarcados);
-      setItens(dados);
-      const ids = dados.flatMap((d) => d.produtos ?? []).map(String);
-      if (ids.length) setProdutos(await produtosPorIds(ids));
-    } catch (e: any) {
-      toast({ title: "Não deu para carregar os reels", description: e.message, variant: "destructive" });
-    } finally {
-      setCarregando(false);
-    }
-  };
+  const queryClient = useQueryClient();
 
   useEffect(() => {
-    const t = setTimeout(carregar, 300);
+    const t = setTimeout(() => setBuscaAplicada(busca), 300);
     return () => clearTimeout(t);
+  }, [busca]);
+
+  const consulta = useQuery({
+    queryKey: [...CHAVE_VIDEOS, "candidatos", buscaAplicada, apenasMarcados],
+    queryFn: async () => {
+      const dados = await videosCandidatos(buscaAplicada, apenasMarcados);
+      // As peças do card vêm do próprio vídeo, que é onde "Marcar peças" grava.
+      const doVideo = await pecasDosVideos(dados.map((d) => d.video_id ?? "")).catch(() => null);
+      const lista = dados.map((d) =>
+        d.video_id && doVideo?.[d.video_id]
+          ? { ...d, produtos: doVideo[d.video_id].map((p) => String(p.tray_product_id)) }
+          : d,
+      );
+      const ids = lista.flatMap((d) => d.produtos ?? []).map(String);
+      const produtos = ids.length ? await produtosPorIds(ids) : {};
+      return { lista, produtos, doVideo };
+    },
+  });
+  const itens = consulta.data?.lista ?? [];
+  const produtos: Record<string, ProdutoPai> = consulta.data?.produtos ?? {};
+  const carregando = consulta.isLoading;
+  const carregar = () => queryClient.invalidateQueries({ queryKey: CHAVE_VIDEOS });
+
+  useEffect(() => {
+    if (!consulta.error) return;
+    toast({ title: "Não deu para carregar os reels", description: (consulta.error as Error).message, variant: "destructive" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [busca, apenasMarcados]);
+  }, [consulta.error]);
 
   const marcar = async (ids: string[], usar: boolean) => {
     try {
@@ -217,11 +231,14 @@ export function CuradoriaTab() {
       <PecasVideoDialog
         aberto={!!pecas}
         videoId={pecas?.video_id ?? null}
-        produtosIniciais={(pecas?.produtos ?? []).map((pid, i) => ({
-          tray_product_id: String(pid),
-          principal: i === 0,
-          ordem: i,
-        }))}
+        produtosIniciais={
+          (pecas?.video_id && consulta.data?.doVideo?.[pecas.video_id]) ||
+          (pecas?.produtos ?? []).map((pid, i) => ({
+            tray_product_id: String(pid),
+            principal: i === 0,
+            ordem: i,
+          }))
+        }
         onFechar={() => setPecas(null)}
         onSalvo={carregar}
       />

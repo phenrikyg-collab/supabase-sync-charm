@@ -80,6 +80,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
+import { SwitchVitrine } from "./SwitchVitrine";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -127,6 +128,8 @@ type Publicacao = {
   capa_url?: string | null;
   capa_offset_ms?: number | null;
   marcar_produtos?: boolean | null;
+  /** REELS: ao publicar, o vídeo entra na vitrine da página das peças */
+  vitrine?: boolean | null;
 };
 
 
@@ -217,6 +220,7 @@ type FormState = {
   capaUrl: string;
   capaOffsetMs: number | null;
   marcarProdutos: boolean;
+  vitrine: boolean;
 };
 
 const FORM_VAZIO: FormState = {
@@ -242,6 +246,7 @@ const FORM_VAZIO: FormState = {
   capaUrl: "",
   capaOffsetMs: null,
   marcarProdutos: false,
+  vitrine: true,
 };
 
 const MODOS = [
@@ -596,6 +601,7 @@ export function PublicacoesTab() {
       capaUrl: p.capa_url ?? "",
       capaOffsetMs: p.capa_offset_ms ?? null,
       marcarProdutos: (p.produto_ids?.length ?? 0) > 0 && !!p.marcar_produtos,
+      vitrine: p.vitrine ?? true,
     });
     setModalAberto(true);
   };
@@ -839,6 +845,7 @@ export function PublicacoesTab() {
           status: opcoes?.publicarAgora ? "agendado" : statusFila,
           produto_ids: form.produtoIds,
           marcar_produtos: form.produtoIds.length > 0 && form.marcarProdutos,
+          vitrine: form.vitrine,
           capa_url: mostrarCapa ? form.capaUrl || null : null,
           capa_offset_ms: mostrarCapa ? form.capaOffsetMs : null,
           objetivo: form.objetivo,
@@ -1368,6 +1375,13 @@ export function PublicacoesTab() {
                       onCheckedChange={(v) => setForm({ ...form, marcarProdutos: !!v })}
                     />
                   </div>
+                  <SwitchVitrine
+                    tipo={form.tipo}
+                    temPecas={form.produtoIds.length > 0}
+                    arquivo={itens[0] ? (itens[0].file ? itens[0].file.name : itens[0].url) : null}
+                    ligado={form.vitrine}
+                    onChange={(v) => setForm({ ...form, vitrine: v })}
+                  />
                 </div>
 
                 {/* GERAR COM IA */}

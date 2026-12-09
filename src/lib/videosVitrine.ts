@@ -64,6 +64,7 @@ export interface VideoLinha {
   som_liberado: boolean;
   ativo: boolean;
   criado_em: string | null;
+  media_id?: string | null;
   videos_produtos: VideoProduto[] | null;
   videos_placement: Placement[] | null;
 }
@@ -99,6 +100,73 @@ export async function listarVideos(): Promise<VideoLinha[]> {
     .order("criado_em", { ascending: false });
   if (error) throw error;
   return (data ?? []) as VideoLinha[];
+}
+
+/** Chave base das consultas da vitrine: invalidar aqui atualiza lista e curadoria. */
+export const CHAVE_VIDEOS = ["vitrine-videos"] as const;
+
+/** Erro de download por media_id, só para os reels que falharam. */
+export async function errosDownloadPorMedia(mediaIds: string[]): Promise<Record<string, string>> {
+  const unicos = Array.from(new Set(mediaIds.filter(Boolean)));
+  if (!unicos.length) return {};
+  const { data, error } = await db
+    .from("instagram_posts")
+    .select("media_id, video_cache_erro")
+    .in("media_id", unicos)
+    .not("video_cache_erro", "is", null);
+  if (error) throw error;
+  const mapa: Record<string, string> = {};
+  for (const l of (data ?? []) as { media_id: string; video_cache_erro: string | null }[]) {
+    if (l.video_cache_erro) mapa[String(l.media_id)] = l.video_cache_erro;
+  }
+  return mapa;
+}
+
+/** Peças gravadas em cada vídeo, na ordem salva. Todo id pedido volta, mesmo sem peça. */
+export async function pecasDosVideos(videoIds: string[]): Promise<Record<string, VideoProduto[]>> {
+  const unicos = Array.from(new Set(videoIds.filter(Boolean)));
+  if (!unicos.length) return {};
+  const { data, error } = await db
+    .from("videos_produtos")
+    .select("video_id, tray_product_id, principal, ordem")
+    .in("video_id", unicos)
+    .order("ordem", { ascending: true });
+  if (error) throw error;
+  const mapa: Record<string, VideoProduto[]> = {};
+  for (const id of unicos) mapa[id] = [];
+  for (const l of (data ?? []) as (VideoProduto & { video_id: string })[]) {
+    (mapa[l.video_id] ??= []).push({
+      tray_product_id: String(l.tray_product_id), principal: !!l.principal, ordem: l.ordem ?? 0,
+    });
+  }
+  return mapa;
+}
+
+export interface AvisoArquivo {
+  texto: string;
+  tom: "neutro" | "erro";
+  detalhe?: string;
+}
+
+/** Aviso do arquivo do vídeo: nada quando já tem arquivo; erro só com falha real de download. */
+export function avisoArquivoVideo(
+  origem: string | null | undefined,
+  videoUrl: string | null | undefined,
+  erroDownload?: string | null,
+): AvisoArquivo | null {
+  if (videoUrl && videoUrl.trim()) return null;
+  if (origem === "upload") return { texto: "Processando envio", tom: "neutro" };
+  if (origem === "instagram") {
+    return erroDownload
+      ? { texto: "Falha no download", tom: "erro", detalhe: erroDownload }
+      : { texto: "Aguardando download", tom: "neutro" };
+  }
+  return null;
+}
+
+export function arquivoEhMp4(nomeOuUrl: string | null | undefined): boolean {
+  if (!nomeOuUrl) return false;
+  return /\.mp4$/i.test(nomeOuUrl.split(/[?#]/)[0].trim());
 }
 
 export async function excluirVideo(id: string) {

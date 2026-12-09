@@ -6,9 +6,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { GripVertical, Loader2, Search, Star, X } from "lucide-react";
 import {
-  produtosBuscar, produtosPorIds, videoProdutosDefinir, formatarMoeda,
+  produtosBuscar, produtosPorIds, videoProdutosDefinir, formatarMoeda, CHAVE_VIDEOS,
   type ProdutoBusca, type VideoProduto,
 } from "@/lib/videosVitrine";
 
@@ -35,7 +36,13 @@ export function PecasVideoDialog({ aberto, videoId, produtosIniciais, onFechar, 
   const [resultados, setResultados] = useState<ProdutoBusca[]>([]);
   const [lista, setLista] = useState<VideoProduto[]>([]);
   const [info, setInfo] = useState<Record<string, Info>>({});
-  const [salvando, setSalvando] = useState(false);
+  const queryClient = useQueryClient();
+  const definir = useMutation({
+    mutationFn: (v: { videoId: string; produtos: VideoProduto[] }) => videoProdutosDefinir(v.videoId, v.produtos),
+    // o card do vídeo relê as peças salvas na hora, sem recarregar a página
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: CHAVE_VIDEOS }),
+  });
+  const salvando = definir.isPending;
   const dragIndex = useRef<number | null>(null);
 
   useEffect(() => {
@@ -123,9 +130,8 @@ export function PecasVideoDialog({ aberto, videoId, produtosIniciais, onFechar, 
 
   const salvar = async () => {
     if (!videoId) return;
-    setSalvando(true);
     try {
-      await videoProdutosDefinir(videoId, lista);
+      await definir.mutateAsync({ videoId, produtos: lista });
       toast({
         title: "Peças salvas",
         description: lista.length
@@ -136,8 +142,6 @@ export function PecasVideoDialog({ aberto, videoId, produtosIniciais, onFechar, 
       onFechar();
     } catch (e: any) {
       toast({ title: "Não deu para salvar as peças", description: e.message, variant: "destructive" });
-    } finally {
-      setSalvando(false);
     }
   };
 

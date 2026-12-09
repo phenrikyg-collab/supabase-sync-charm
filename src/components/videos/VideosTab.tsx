@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
@@ -16,6 +18,7 @@ import { VideoFormDialog } from "./VideoFormDialog";
 import { PecasVideoDialog } from "./PecasVideoDialog";
 import {
   listarVideos, excluirVideo, metricasPorVideo, produtosPorIds, pct,
+  errosDownloadPorMedia, avisoArquivoVideo, CHAVE_VIDEOS,
   type MetricaVideo, type ProdutoPai, type VideoLinha,
 } from "@/lib/videosVitrine";
 
@@ -27,33 +30,56 @@ function resumoPlacements(v: VideoLinha) {
     .join(", ");
 }
 
+function AvisoArquivoSelo({ video, erro }: { video: VideoLinha; erro?: string }) {
+  const aviso = avisoArquivoVideo(video.origem, video.video_url, erro);
+  if (!aviso) return null;
+  if (aviso.tom === "neutro") return <p className="text-xs text-muted-foreground">{aviso.texto}</p>;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="cursor-help text-xs font-medium text-destructive">{aviso.texto}</span>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-xs">{aviso.detalhe}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 export function VideosTab() {
   const { toast } = useToast();
-  const [videos, setVideos] = useState<VideoLinha[]>([]);
-  const [carregando, setCarregando] = useState(true);
-  const [produtos, setProdutos] = useState<Record<string, ProdutoPai>>({});
-  const [metricas, setMetricas] = useState<Record<string, MetricaVideo>>({});
+  const queryClient = useQueryClient();
   const [form, setForm] = useState<{ aberto: boolean; video: VideoLinha | null }>({ aberto: false, video: null });
   const [excluir, setExcluir] = useState<VideoLinha | null>(null);
   const [pecas, setPecas] = useState<VideoLinha | null>(null);
 
-  const carregar = async () => {
-    setCarregando(true);
-    try {
+  const consulta = useQuery({
+    queryKey: [...CHAVE_VIDEOS, "lista"],
+    queryFn: async () => {
       const lista = await listarVideos();
-      setVideos(lista);
       const ids = lista.flatMap((v) => (v.videos_produtos ?? []).map((p) => String(p.tray_product_id)));
-      if (ids.length) setProdutos(await produtosPorIds(ids));
+      const semArquivo = lista
+        .filter((v) => v.origem === "instagram" && !v.video_url && v.media_id)
+        .map((v) => String(v.media_id));
       const desde = new Date(Date.now() - 30 * 86_400_000).toISOString();
-      setMetricas(await metricasPorVideo(desde).catch(() => ({})));
-    } catch (e: any) {
-      toast({ title: "Não deu para carregar os vídeos", description: e.message, variant: "destructive" });
-    } finally {
-      setCarregando(false);
-    }
-  };
+      const [produtos, metricas, erros] = await Promise.all([
+        ids.length ? produtosPorIds(ids) : Promise.resolve({} as Record<string, ProdutoPai>),
+        metricasPorVideo(desde).catch(() => ({} as Record<string, MetricaVideo>)),
+        errosDownloadPorMedia(semArquivo).catch(() => ({} as Record<string, string>)),
+      ]);
+      return { lista, produtos, metricas, erros };
+    },
+  });
+  const videos = consulta.data?.lista ?? [];
+  const produtos = consulta.data?.produtos ?? {};
+  const metricas = consulta.data?.metricas ?? {};
+  const erros = consulta.data?.erros ?? {};
+  const carregando = consulta.isLoading;
+  const carregar = () => queryClient.invalidateQueries({ queryKey: CHAVE_VIDEOS });
 
-  useEffect(() => { carregar(); /* eslint-disable-next-line */ }, []);
+  useEffect(() => {
+    if (!consulta.error) return;
+    toast({ title: "Não deu para carregar os vídeos", description: (consulta.error as Error).message, variant: "destructive" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [consulta.error]);
 
   const confirmarExclusao = async () => {
     if (!excluir) return;
@@ -113,7 +139,10 @@ export function VideosTab() {
                       <div className="h-14 w-9 rounded bg-muted" />
                     )}
                   </TableCell>
-                  <TableCell className="max-w-[220px] truncate text-sm">{v.titulo ?? "—"}</TableCell>
+                  <TableCell className="max-w-[220px] text-sm">
+                    <p className="truncate">{v.titulo ?? "-"}</p>
+                    <AvisoArquivoSelo video={v} erro={v.media_id ? erros[String(v.media_id)] : undefined} />
+                  </TableCell>
                   <TableCell><Badge variant="secondary">{v.origem ?? "—"}</Badge></TableCell>
                   <TableCell className="text-sm">{v.tipo ?? "vod"}</TableCell>
                   <TableCell className="max-w-[200px] text-xs">
